@@ -11,6 +11,9 @@ use std::{path::PathBuf, process::exit};
 use clap::{Parser, Subcommand, ValueEnum};
 use itertools::Either;
 
+use git_version::git_version;
+const GIT_VERSION: &str = git_version!(args = ["--always", "--dirty"], fallback = "unknown");
+
 use crate::{
     app::App,
     errors::ProgramError,
@@ -36,6 +39,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Prints the version of the program.
+    Version,
     /// Creates a new tag, or makes sure a tag exists.
     Create {
         /// Tag to create.
@@ -175,6 +180,10 @@ fn run() -> Result<(), ProgramError> {
     if matches!(args.command, Commands::InitLocal) {
         return App::new(&PathBuf::from("file-tag.sqlite")).map(|_| ());
     }
+    if matches!(args.command, Commands::Version) {
+        println!("ft {} ({GIT_VERSION})", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
 
     let location = find_db()?;
 
@@ -208,7 +217,9 @@ fn run() -> Result<(), ProgramError> {
 
     let mut db = App::new(&location.path)?;
     match args.command {
-        Commands::InitLocal | Commands::Database | Commands::Backup => unreachable!(),
+        Commands::InitLocal | Commands::Database | Commands::Backup | Commands::Version => {
+            unreachable!()
+        }
         Commands::Create { tag } => {
             db.create_tag(&tag)?;
             println!("Created tag {tag}");
