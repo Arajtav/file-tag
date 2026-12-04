@@ -80,6 +80,43 @@ impl App {
         .map_err(ProgramError::RusqliteError)
     }
 
+    /// Checks whether an implication exists.
+    fn implication_exists(
+        conn: &Connection,
+        implying: &Tag,
+        implied: &Tag,
+    ) -> Result<bool, ProgramError> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM implications WHERE implying = ?1 AND implied = ?2)",
+            [implying, implied],
+            |row| row.get(0),
+        )
+        .map_err(ProgramError::RusqliteError)
+    }
+
+    // Todo: this is kinda expensive and the DB already checks that.
+    fn implication_creates_cycle(
+        conn: &Connection,
+        implying: &Tag,
+        implied: &Tag,
+    ) -> Result<bool, ProgramError> {
+        conn.query_row(
+            "SELECT EXISTS(
+                WITH RECURSIVE reachable(tag) AS (
+                    SELECT ?2
+                    UNION
+                    SELECT i.implied
+                    FROM implications i
+                    JOIN reachable r ON i.implying = r.tag
+                )
+                SELECT 1 FROM reachable WHERE tag = ?1
+            )",
+            [implying, implied],
+            |row| row.get(0),
+        )
+        .map_err(ProgramError::RusqliteError)
+    }
+
     /// Counts how many files is the `tag` on.
     fn count_uses(conn: &Connection, tag: &Tag) -> Result<i64, ProgramError> {
         if !Self::tag_exists(conn, tag)? {
@@ -268,27 +305,34 @@ impl App {
             .map(|v| v.into_iter().map(Tag::new_unchecked).collect())
     }
 
-    /// Like `tags` but the number of times each tag is used is returned along the tag.
-    pub fn tags_counted(&self, entry: Option<&str>) -> Result<Vec<(Tag, i64)>, ProgramError> {
+    /// Like `tags` but with stats, (count, implies, implied).
+    pub fn tags_counted(&self) -> Result<Vec<(Tag, i64, i64, i64)>, ProgramError> {
         self.conn
             .prepare(
                 "
-                    SELECT t.name, COUNT(et.entry)
-                    FROM tags t
-                    LEFT JOIN entry_tags et ON et.tag = t.name
-                    WHERE ?1 IS NULL
-                    OR t.name IN (SELECT tag FROM entry_tags WHERE entry = ?1)
-                    GROUP BY t.name
-                 ",
+                SELECT
+                    t.name,
+                    (SELECT COUNT(*) FROM entry_tags et WHERE et.tag = t.name),
+                    (SELECT COUNT(*) FROM implications i WHERE i.implying = t.name),
+                    (SELECT COUNT(*) FROM implications i WHERE i.implied = t.name)
+                FROM tags t
+                ",
             )?
-            .query_map([entry], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()
             .map_err(ProgramError::RusqliteError)
             .map(|v| {
                 v.into_iter()
-                    .map(|(name, count)| (Tag::new_unchecked(name), count))
+                    .map(|(name, count, implies, implied)| {
+                        (Tag::new_unchecked(name), count, implies, implied)
+                    })
                     .collect()
             })
     }
@@ -406,7 +450,16 @@ impl App {
         let required = App::resolve_all(&self.conn, required)?;
         let forbidden = App::resolve_all(&self.conn, forbidden)?;
 
-        let mut sql = "SELECT entry FROM entry_tags GROUP BY entry".to_owned();
+        let mut sql = "
+            WITH RECURSIVE all_tags(entry, tag) AS (
+                SELECT entry, tag FROM entry_tags
+                UNION
+                SELECT a.entry, i.implied
+                FROM all_tags a
+                JOIN implications i ON i.implying = a.tag
+            )
+            SELECT entry FROM all_tags GROUP BY entry"
+            .to_owned();
         let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
 
         let mut conditions = Vec::new();
@@ -440,8 +493,8 @@ impl App {
             .map_err(ProgramError::RusqliteError)
     }
 
-    /// Returns (number of entries, number of tags, number of aliases)
-    pub fn stats(&self) -> Result<(i64, i64, i64), ProgramError> {
+    /// Returns (number of entries, number of tags, number of aliases, number of implications)
+    pub fn stats(&self) -> Result<(i64, i64, i64, i64), ProgramError> {
         let entries = self
             .conn
             .prepare("SELECT count(1) FROM entries")?
@@ -457,7 +510,12 @@ impl App {
             .prepare("SELECT count(1) FROM aliases")?
             .query_one([], |row| row.get(0))?;
 
-        Ok((entries, tags, aliases))
+        let implications = self
+            .conn
+            .prepare("SELECT count(1) FROM implications")?
+            .query_one([], |row| row.get(0))?;
+
+        Ok((entries, tags, aliases, implications))
     }
 
     /// Tags multiple files.
@@ -570,6 +628,80 @@ impl App {
             .conn
             .execute("DELETE FROM aliases WHERE alias = ?1", [alias])?
             != 0)
+    }
+
+    /// List pairs (implying, implied).
+    pub fn implications(&self, tag: Option<&Tag>) -> Result<Vec<(Tag, Tag)>, ProgramError> {
+        let tag = tag.map(|t| App::resolve(&self.conn, t)).transpose()?;
+
+        self.conn
+            .prepare(
+                "SELECT implying, implied FROM implications
+                 WHERE ?1 IS NULL OR implying = ?1 OR implied = ?1",
+            )?
+            .query_map([tag], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ProgramError::RusqliteError)
+            .map(|v| {
+                v.into_iter()
+                    .map(|(a, b)| (Tag::new_unchecked(a), Tag::new_unchecked(b)))
+                    .collect()
+            })
+    }
+
+    /// Creates an implication.
+    pub fn create_implication(
+        &mut self,
+        implying: &Tag,
+        implied: &Tag,
+    ) -> Result<(), ProgramError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let implying = App::resolve(&tx, implying)?;
+        let implied = App::resolve(&tx, implied)?;
+
+        if !App::tag_exists(&tx, &implying)? {
+            return Err(ProgramError::TagNotFound(implying));
+        }
+
+        if !App::tag_exists(&tx, &implied)? {
+            return Err(ProgramError::TagNotFound(implied));
+        }
+
+        if App::implication_exists(&tx, &implying, &implied)? {
+            return Err(ProgramError::ImplicationExists(implying, implied));
+        }
+
+        if App::implication_creates_cycle(&tx, &implying, &implied)? {
+            return Err(ProgramError::ImplicationCycle(implying, implied));
+        }
+
+        tx.execute(
+            "INSERT INTO implications (implying, implied) VALUES (?1, ?2)",
+            [&implying, &implied],
+        )?;
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes an implication.
+    pub fn remove_implication(
+        &mut self,
+        implying: &Tag,
+        implied: &Tag,
+    ) -> Result<bool, ProgramError> {
+        let implying = App::resolve(&self.conn, implying)?;
+        let implied = App::resolve(&self.conn, implied)?;
+
+        Ok(self.conn.execute(
+            "DELETE FROM implications WHERE implying = ?1 AND implied = ?2",
+            [&implying, &implied],
+        )? != 0)
     }
 }
 

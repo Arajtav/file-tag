@@ -30,6 +30,11 @@ Here are all the commands sorted by their usage.
 `remove-alias` - removes an alias or makes sure one doesn't exist.
 `aliases` - prints all aliases of a tag or in the database.
 
+--Implying--
+`create-implication` - creates a new implication.
+`remove-implication` - removes an implication.
+`implications` - prints all implications of a tag or in the database.
+
 --Tagging--
 
 `tag` - adds one or more tags to a file.

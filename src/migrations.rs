@@ -65,5 +65,54 @@ static MIGRATIONS_SLICE: &[M<'_>] = &[
         END;
         ",
     ),
+    M::up(
+        r"
+        CREATE TABLE implications (
+            implying TEXT NOT NULL,
+            implied TEXT NOT NULL,
+            FOREIGN KEY(implying) REFERENCES tags(name)
+                ON DELETE CASCADE
+                ON UPDATE CASCADE,
+            FOREIGN KEY(implied) REFERENCES tags(name)
+                ON DELETE CASCADE
+                ON UPDATE CASCADE,
+            PRIMARY KEY(implying, implied),
+            CHECK (implying <> implied)
+        );
+
+        CREATE TRIGGER implications_no_cycle_insert
+        BEFORE INSERT ON implications
+        WHEN EXISTS (
+            WITH RECURSIVE reachable(tag) AS (
+                SELECT NEW.implied
+                UNION
+                SELECT i.implied
+                FROM implications i
+                JOIN reachable r ON i.implying = r.tag
+            )
+            SELECT 1 FROM reachable WHERE tag = NEW.implying
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'IMPLICATION_CREATES_CYCLE');
+        END;
+
+        CREATE TRIGGER implications_no_cycle_update
+        BEFORE UPDATE OF implying, implied ON implications
+        WHEN EXISTS (
+            WITH RECURSIVE reachable(tag) AS (
+                SELECT NEW.implied
+                UNION
+                SELECT i.implied
+                FROM implications i
+                JOIN reachable r ON i.implying = r.tag
+                WHERE i.rowid <> OLD.rowid
+            )
+            SELECT 1 FROM reachable WHERE tag = NEW.implying
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'IMPLICATION_CREATES_CYCLE');
+        END;
+        ",
+    ),
 ];
 pub const MIGRATIONS: Migrations<'_> = Migrations::from_slice(MIGRATIONS_SLICE);

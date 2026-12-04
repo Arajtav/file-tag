@@ -6,7 +6,7 @@ mod path;
 mod query_tag;
 mod tag;
 
-use std::{path::PathBuf, process::exit};
+use std::{fmt::Write, path::PathBuf, process::exit};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use itertools::Either;
@@ -29,6 +29,10 @@ pub enum TagSort {
     Name,
     /// Sort by the number of files using the tag
     Count,
+    /// Sort by the number of tags this tag implies
+    Implies,
+    /// Sort by the number of tags this tag is implied by
+    Implied,
 }
 
 #[derive(Parser)]
@@ -85,13 +89,19 @@ enum Commands {
         /// Optionally file from which the tags will be listed.
         file: Option<PathBuf>,
         /// Print the total number of files using each tag.
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "file")]
         count: bool,
+        /// Print the number of tags this tag implies.
+        #[arg(short, long, conflicts_with = "file")]
+        implies: bool,
+        /// Print the number of tags this tag is implied by.
+        #[arg(short = 'I', long, conflicts_with = "file")]
+        implied: bool,
         /// Sort the output.
-        #[arg(short, long, default_value = "name")]
+        #[arg(short, long, default_value = "name", conflicts_with = "file")]
         sort: TagSort,
         /// Reverse the sort order.
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "file")]
         reverse: bool,
     },
     /// Tags a file.
@@ -159,6 +169,25 @@ enum Commands {
     /// Lists all tag mappings.
     Aliases {
         /// The tags aliases of which to list.
+        tag: Option<Tag>,
+    },
+    /// Creates a tag implications.
+    CreateImplication {
+        /// Implying.
+        implying: Tag,
+        /// Implied.
+        implied: Tag,
+    },
+    /// Removes a tag implication.
+    RemoveImplication {
+        /// Implying.
+        implying: Tag,
+        /// Implied.
+        implied: Tag,
+    },
+    /// Lists all tag implications.
+    Implications {
+        /// Of which tag.
         tag: Option<Tag>,
     },
 }
@@ -262,37 +291,13 @@ fn run() -> Result<(), ProgramError> {
             count,
             sort,
             reverse,
+            implies,
+            implied,
         } => {
-            let file = file
-                .map(|f| resolve_path(f, location.root.as_deref()))
-                .transpose()?;
+            if let Some(file) = file {
+                let file = resolve_path(file, location.root.as_deref())?;
 
-            if count || sort == TagSort::Count {
-                let mut rows = db.tags_counted(file.as_deref())?;
-
-                match sort {
-                    // The name is first in the tuple.
-                    TagSort::Name => rows.sort_unstable(),
-                    TagSort::Count => {
-                        rows.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                    }
-                }
-
-                let rows = if reverse {
-                    Either::Left(rows.into_iter().rev())
-                } else {
-                    Either::Right(rows.into_iter())
-                };
-
-                for (tag, n) in rows {
-                    if count {
-                        println!("{n}\t{tag}");
-                    } else {
-                        println!("{tag}");
-                    }
-                }
-            } else {
-                let mut tags = db.tags(file.as_deref())?;
+                let mut tags = db.tags(Some(&file))?;
 
                 tags.sort_unstable();
 
@@ -304,6 +309,44 @@ fn run() -> Result<(), ProgramError> {
 
                 for tag in tags {
                     println!("{tag}");
+                }
+            } else {
+                let mut rows = db.tags_counted()?;
+
+                match sort {
+                    // The name is first in the tuple.
+                    TagSort::Name => rows.sort_unstable(),
+                    TagSort::Count => {
+                        rows.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                    }
+                    TagSort::Implies => {
+                        rows.sort_unstable_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+                    }
+                    TagSort::Implied => {
+                        rows.sort_unstable_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+                    }
+                }
+
+                let rows = if reverse {
+                    Either::Left(rows.into_iter().rev())
+                } else {
+                    Either::Right(rows.into_iter())
+                };
+
+                for (tag, count_count, implies_count, implied_count) in rows {
+                    let mut line = String::new();
+
+                    if count {
+                        let _ = write!(line, "{count_count}\t");
+                    }
+                    if implies {
+                        let _ = write!(line, "{implies_count}\t");
+                    }
+                    if implied {
+                        let _ = write!(line, "{implied_count}\t");
+                    }
+
+                    println!("{line}{tag}");
                 }
             }
         }
@@ -350,10 +393,11 @@ fn run() -> Result<(), ProgramError> {
             }
         }
         Commands::Stats => {
-            let (entries, tags, aliases) = db.stats()?;
+            let (entries, tags, aliases, implications) = db.stats()?;
             println!("number of entries: {entries}");
             println!("number of tags: {tags}");
             println!("number of aliases: {aliases}");
+            println!("number of implications: {implications}");
         }
         Commands::DirTag { dir, tags, yes } => {
             let fs = FileScanner::new(dir);
@@ -382,6 +426,20 @@ fn run() -> Result<(), ProgramError> {
             let aliases = db.aliases(tag.as_ref())?;
             for (alias, tag) in aliases {
                 println!("{alias}\t{tag}");
+            }
+        }
+        Commands::CreateImplication { implying, implied } => {
+            db.create_implication(&implying, &implied)?;
+            println!("Created implication {implying} -> {implied}");
+        }
+        Commands::RemoveImplication { implying, implied } => {
+            db.remove_implication(&implying, &implied)?;
+            println!("Removed implication {implying} -> {implied}");
+        }
+        Commands::Implications { tag } => {
+            let implications = db.implications(tag.as_ref())?;
+            for (implying, implied) in implications {
+                println!("{implying}\t{implied}");
             }
         }
     }

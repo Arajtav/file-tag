@@ -40,4 +40,10 @@ pub enum ProgramError {
     /// The path is outside the database directory.
     #[error("outside the database directory ({0}, the database is at {1})")]
     OutsideDb(PathBuf, PathBuf),
+    /// Implication already exists.
+    #[error("{0} already implies {1}")]
+    ImplicationExists(Tag, Tag),
+    /// Implication cycles.
+    #[error("{0} -> {1} cycles")]
+    ImplicationCycle(Tag, Tag),
 }
