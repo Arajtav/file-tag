@@ -5,6 +5,7 @@ Here are all the commands sorted by their usage.
 --Help--
 
 `help` - prints the help menu.
+`version` - prints the version of the program.
 
 --Database Management--
 
@@ -12,8 +13,11 @@ Here are all the commands sorted by their usage.
 `init-local` - creates and new local database (or does nothing if one already exists),
     `file-tag.sqlite`. It will be used in all subdirectories unless there is a different one below
     to override it.
-`backup` - creates a copy of the database.
 `stats` - prints database stats, this includes the number of tags and files.
+
+--Backups--
+
+`backup` - creates a copy of the database.
 
 --Tag Management--
 
@@ -26,13 +30,13 @@ Here are all the commands sorted by their usage.
 `associated` - lists all the tags that appear on the same entry as requested tag.
 
 --Aliasing--
-`create-alias` - creates a new alias or makes sure one exists.
-`remove-alias` - removes an alias or makes sure one doesn't exist.
+`alias` - creates a new alias or makes sure one exists.
+`unalias` - removes an alias or makes sure one doesn't exist.
 `aliases` - prints all aliases of a tag or in the database.
 
 --Implying--
-`create-implication` - creates a new implication.
-`remove-implication` - removes an implication.
+`imply` - creates a new implication.
+`unimply` - removes an implication.
 `implications` - prints all implications of a tag or in the database.
 
 --Tagging--

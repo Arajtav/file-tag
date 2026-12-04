@@ -45,48 +45,64 @@ struct Cli {
 enum Commands {
     /// Prints the version of the program.
     Version,
-    /// Creates a new tag, or makes sure a tag exists.
+
+    /// Prints the location of the database that will be used.
+    Database,
+    /// Creates a new local database.
+    /// Does nothing if the database exists already.
+    InitLocal,
+    /// Prints the database stats, like the number of files, tags, etc.
+    Stats,
+
+    /// Creates a copy of the database.
+    Backup,
+
+    /// Creates a new tag.
+    /// Does nothing if the tag already exists.
     Create {
-        /// Tag to create.
+        /// The name of the tag.
         tag: Tag,
     },
-    /// Removes a tag and all references to it.
+    /// Removes a tag and every reference to it.
+    /// This is a destructive action.
     Remove {
-        /// Tag to remove.
+        /// The tag to remove.
         tag: Tag,
 
-        /// Skip confirmation prompt.
+        /// Skip the confirmation prompt.
         #[arg(short, long)]
-        yes: bool,
+        force: bool,
     },
     /// Changes the name of a tag.
     Rename {
-        /// Tag to rename.
-        old_tag: Tag,
-        /// New name.
-        new_tag: Tag,
+        /// The tag to rename.
+        old: Tag,
+        /// The new name.
+        new: Tag,
 
-        /// Skip confirmation prompt.
+        /// Skip the confirmation prompt.
         #[arg(short, long)]
-        yes: bool,
+        force: bool,
     },
     /// Merges 2 tags.
+    /// This is a destructive action.
     Merge {
-        /// First tag.
-        tag_a: Tag,
-        /// Second tag.
-        tag_b: Tag,
-        /// Optionally a name under which the merged tag should
-        /// be saved (uses the name of the first tag otherwise).
-        new_tag: Option<Tag>,
+        /// The tag to merge.
+        tag: Tag,
+        /// The tag to merge into.
+        into: Tag,
+        /// Optionally a name under which the result should be saved.
+        /// By default the name of the `into` tag is used.
+        new: Option<Tag>,
 
-        /// Skip confirmation prompt.
+        /// Skip the confirmation prompt.
         #[arg(short, long)]
-        yes: bool,
+        force: bool,
     },
     /// Lists all the tags.
+    /// The order of the results from the stats flags is always `count`, `implies`, `implied`.
     Tags {
-        /// Optionally file from which the tags will be listed.
+        /// A file whose tags to list.
         file: Option<PathBuf>,
         /// Print the total number of files using each tag.
         #[arg(short, long, conflicts_with = "file")]
@@ -104,6 +120,53 @@ enum Commands {
         #[arg(short, long, conflicts_with = "file")]
         reverse: bool,
     },
+    /// Returns the tags that also appear on the entries with `tag`, along their counts.
+    Associated {
+        /// The tag.
+        tag: Tag,
+        /// Prints up to this many results.
+        #[arg(short, long)]
+        limit: Option<u64>,
+    },
+
+    /// Creates a tag mapping.
+    Alias {
+        /// The alias.
+        alias: Tag,
+        /// The tag to map to.
+        tag: Tag,
+    },
+    /// Removes a tag mapping.
+    Unalias {
+        /// The alias to remove.
+        alias: Tag,
+    },
+    /// Lists all the tag mappings.
+    Aliases {
+        /// The tag aliases of which to list.
+        tag: Option<Tag>,
+    },
+
+    /// Creates a tag implications.
+    Imply {
+        /// Implying.
+        tag: Tag,
+        /// Implied.
+        implied: Tag,
+    },
+    /// Removes a tag implication.
+    Unimply {
+        /// Implying.
+        tag: Tag,
+        /// Implied.
+        implied: Tag,
+    },
+    /// Lists all tag implications.
+    Implications {
+        /// Of which tag.
+        tag: Option<Tag>,
+    },
+
     /// Tags a file.
     Tag {
         /// File to tag.
@@ -115,26 +178,12 @@ enum Commands {
     Untag {
         /// File to untag.
         file: PathBuf,
-        /// Tags to remove, if no tags are provided, all tags are removed,
-        /// and the file is removed from tracking.
+        /// Tags to remove.
+        /// If no tags are provided, all tags are removed, and the file is removed from tracking.
         tags: Vec<Tag>,
     },
-    /// Queries the database.
-    Query {
-        /// Query tags.
-        query_tags: Vec<QueryTag>,
-    },
-    /// Creates a new local database. Does nothing if the database exists already.
-    InitLocal,
-    /// Prints the location of the database that will be used.
-    Database,
-    /// Creates a copy of the database.
-    Backup,
-    /// Lists files from the current directory that are not in the database. Symlinks are ignored.
-    Untagged,
-    /// Prints the database stats, like the number of files, tags, etc.
-    Stats,
     /// Tags every file in a directory, works recursively.
+    /// This is a dangerous action.
     DirTag {
         /// Directory to scan.
         dir: PathBuf,
@@ -142,54 +191,19 @@ enum Commands {
         /// Tags to add.
         tags: Vec<Tag>,
 
-        /// Skip confirmation prompt.
+        /// Skip the confirmation prompt.
         #[arg(short, long)]
-        yes: bool,
+        force: bool,
     },
-    /// Returns tags that appear on the same entries as `tag`, with their count.
-    Associated {
-        /// The tag.
-        tag: Tag,
-        /// Prints up to this many tags.
-        #[arg(short, long)]
-        limit: Option<u64>,
+
+    /// Queries the database.
+    Query {
+        /// Query tags.
+        query_tags: Vec<QueryTag>,
     },
-    /// Creates a tag mapping.
-    CreateAlias {
-        /// The tag to map to.
-        tag: Tag,
-        /// The alias.
-        alias: Tag,
-    },
-    /// Removes a tag mapping.
-    RemoveAlias {
-        /// The alias to remove.
-        alias: Tag,
-    },
-    /// Lists all tag mappings.
-    Aliases {
-        /// The tags aliases of which to list.
-        tag: Option<Tag>,
-    },
-    /// Creates a tag implications.
-    CreateImplication {
-        /// Implying.
-        implying: Tag,
-        /// Implied.
-        implied: Tag,
-    },
-    /// Removes a tag implication.
-    RemoveImplication {
-        /// Implying.
-        implying: Tag,
-        /// Implied.
-        implied: Tag,
-    },
-    /// Lists all tag implications.
-    Implications {
-        /// Of which tag.
-        tag: Option<Tag>,
-    },
+    /// Lists all the files in the current directory that are not in the database.
+    /// Symlinks are ignored.
+    Untagged,
 }
 
 fn confirm() -> bool {
@@ -253,14 +267,14 @@ fn run() -> Result<(), ProgramError> {
             db.create_tag(&tag)?;
             println!("Created tag {tag}");
         }
-        Commands::Remove { tag, yes } => {
+        Commands::Remove { tag, force: yes } => {
             db.remove_tag(&tag, if yes { always_confirm } else { confirm })?;
             println!("Removed tag {tag}");
         }
         Commands::Rename {
-            old_tag,
-            new_tag,
-            yes,
+            old: old_tag,
+            new: new_tag,
+            force: yes,
         } => {
             db.rename_tag(
                 &old_tag,
@@ -270,10 +284,10 @@ fn run() -> Result<(), ProgramError> {
             println!("Renamed {old_tag} to {new_tag}");
         }
         Commands::Merge {
-            tag_a,
-            tag_b,
-            new_tag,
-            yes,
+            into: tag_a,
+            tag: tag_b,
+            new: new_tag,
+            force: yes,
         } => {
             db.merge_tags(
                 &tag_a,
@@ -399,7 +413,11 @@ fn run() -> Result<(), ProgramError> {
             println!("number of aliases: {aliases}");
             println!("number of implications: {implications}");
         }
-        Commands::DirTag { dir, tags, yes } => {
+        Commands::DirTag {
+            dir,
+            tags,
+            force: yes,
+        } => {
             let fs = FileScanner::new(dir);
             db.tag_multiple(
                 fs.into_iter()
@@ -414,11 +432,11 @@ fn run() -> Result<(), ProgramError> {
                 println!("{count}\t{tag}");
             }
         }
-        Commands::CreateAlias { tag, alias } => {
+        Commands::Alias { tag, alias } => {
             db.create_alias(&tag, &alias)?;
             println!("Created alias {alias}");
         }
-        Commands::RemoveAlias { alias } => {
+        Commands::Unalias { alias } => {
             db.remove_alias(&alias)?;
             println!("Removed alias {alias}");
         }
@@ -428,11 +446,17 @@ fn run() -> Result<(), ProgramError> {
                 println!("{alias}\t{tag}");
             }
         }
-        Commands::CreateImplication { implying, implied } => {
+        Commands::Imply {
+            tag: implying,
+            implied,
+        } => {
             db.create_implication(&implying, &implied)?;
             println!("Created implication {implying} -> {implied}");
         }
-        Commands::RemoveImplication { implying, implied } => {
+        Commands::Unimply {
+            tag: implying,
+            implied,
+        } => {
             db.remove_implication(&implying, &implied)?;
             println!("Removed implication {implying} -> {implied}");
         }
