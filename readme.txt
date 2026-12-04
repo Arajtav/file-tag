@@ -6,6 +6,7 @@ Here are all the commands sorted by their usage.
 
 `help` - prints the help menu.
 `version` - prints the version of the program.
+`completions` - generates shell completions.
 
 --Database Management--
 

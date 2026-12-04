@@ -8,7 +8,8 @@ mod tag;
 
 use std::{fmt::Write, path::PathBuf, process::exit};
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
+use clap_complete::{Shell, generate};
 use itertools::Either;
 
 use git_version::git_version;
@@ -45,6 +46,11 @@ struct Cli {
 enum Commands {
     /// Prints the version of the program.
     Version,
+    /// Generates shell completions and prints them to stdout.
+    Completions {
+        /// The shell to generate completions for.
+        shell: Shell,
+    },
 
     /// Prints the location of the database that will be used.
     Database,
@@ -61,12 +67,14 @@ enum Commands {
     /// Does nothing if the tag already exists.
     Create {
         /// The name of the tag.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
     },
     /// Removes a tag and every reference to it.
     /// This is a destructive action.
     Remove {
         /// The tag to remove.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
 
         /// Skip the confirmation prompt.
@@ -76,8 +84,10 @@ enum Commands {
     /// Changes the name of a tag.
     Rename {
         /// The tag to rename.
+        #[arg(value_hint = ValueHint::Other)]
         old: Tag,
         /// The new name.
+        #[arg(value_hint = ValueHint::Other)]
         new: Tag,
 
         /// Skip the confirmation prompt.
@@ -88,11 +98,14 @@ enum Commands {
     /// This is a destructive action.
     Merge {
         /// The tag to merge.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
         /// The tag to merge into.
+        #[arg(value_hint = ValueHint::Other)]
         into: Tag,
         /// Optionally a name under which the result should be saved.
         /// By default the name of the `into` tag is used.
+        #[arg(value_hint = ValueHint::Other)]
         new: Option<Tag>,
 
         /// Skip the confirmation prompt.
@@ -103,6 +116,7 @@ enum Commands {
     /// The order of the results from the stats flags is always `count`, `implies`, `implied`.
     Tags {
         /// A file whose tags to list.
+        #[arg(value_hint = ValueHint::FilePath)]
         file: Option<PathBuf>,
         /// Print the total number of files using each tag.
         #[arg(short, long, conflicts_with = "file")]
@@ -123,6 +137,7 @@ enum Commands {
     /// Returns the tags that also appear on the entries with `tag`, along their counts.
     Associated {
         /// The tag.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
         /// Prints up to this many results.
         #[arg(short, long)]
@@ -132,63 +147,78 @@ enum Commands {
     /// Creates a tag mapping.
     Alias {
         /// The alias.
+        #[arg(value_hint = ValueHint::Other)]
         alias: Tag,
         /// The tag to map to.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
     },
     /// Removes a tag mapping.
     Unalias {
         /// The alias to remove.
+        #[arg(value_hint = ValueHint::Other)]
         alias: Tag,
     },
     /// Lists all the tag mappings.
     Aliases {
         /// The tag aliases of which to list.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Option<Tag>,
     },
 
     /// Creates a tag implications.
     Imply {
         /// Implying.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
         /// Implied.
+        #[arg(value_hint = ValueHint::Other)]
         implied: Tag,
     },
     /// Removes a tag implication.
     Unimply {
         /// Implying.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Tag,
         /// Implied.
+        #[arg(value_hint = ValueHint::Other)]
         implied: Tag,
     },
     /// Lists all tag implications.
     Implications {
         /// Of which tag.
+        #[arg(value_hint = ValueHint::Other)]
         tag: Option<Tag>,
     },
 
     /// Tags a file.
     Tag {
         /// File to tag.
+        #[arg(value_hint = ValueHint::FilePath)]
         file: PathBuf,
         /// Tags to add.
+        #[arg(value_hint = ValueHint::Other)]
         tags: Vec<Tag>,
     },
     /// Removes tags from a file.
     Untag {
         /// File to untag.
+        #[arg(value_hint = ValueHint::FilePath)]
         file: PathBuf,
         /// Tags to remove.
         /// If no tags are provided, all tags are removed, and the file is removed from tracking.
+        #[arg(value_hint = ValueHint::Other)]
         tags: Vec<Tag>,
     },
     /// Tags every file in a directory, works recursively.
     /// This is a dangerous action.
     DirTag {
         /// Directory to scan.
+        #[arg(value_hint = ValueHint::DirPath)]
         dir: PathBuf,
 
         /// Tags to add.
+        #[arg(value_hint = ValueHint::Other)]
         tags: Vec<Tag>,
 
         /// Skip the confirmation prompt.
@@ -199,6 +229,7 @@ enum Commands {
     /// Queries the database.
     Query {
         /// Query tags.
+        #[arg(value_hint = ValueHint::Other)]
         query_tags: Vec<QueryTag>,
     },
     /// Lists all the files in the current directory that are not in the database.
@@ -220,6 +251,12 @@ fn run() -> Result<(), ProgramError> {
 
     // that split here is ugly, but otherwise that command could be blocked
     // if it is not possible to create a global database.
+    if let Commands::Completions { shell } = &args.command {
+        let mut cmd = Cli::command();
+        let name = cmd.get_name().to_string();
+        generate(*shell, &mut cmd, name, &mut std::io::stdout());
+        return Ok(());
+    }
     if matches!(args.command, Commands::InitLocal) {
         return App::new(&PathBuf::from("file-tag.sqlite")).map(|_| ());
     }
@@ -260,7 +297,11 @@ fn run() -> Result<(), ProgramError> {
 
     let mut db = App::new(&location.path)?;
     match args.command {
-        Commands::InitLocal | Commands::Database | Commands::Backup | Commands::Version => {
+        Commands::InitLocal
+        | Commands::Database
+        | Commands::Backup
+        | Commands::Version
+        | Commands::Completions { .. } => {
             unreachable!()
         }
         Commands::Create { tag } => {
